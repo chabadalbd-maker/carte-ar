@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>CB Studio — Carte de visite AR</title>
+
+  <!-- A-Frame & MindAR (Image Tracking sans application) -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+
+  <!-- Typographie manuscrite pour les onomatopées -->
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { overflow: hidden; font-family: 'Space Grotesk', sans-serif; background: #000; }
+
+    /* Calque d'interface affiché quand la carte est détectée */
+    #ar-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    #ar-overlay.active { opacity: 1; }
+
+    /* Conteneur carré calé sur les proportions de ta carte */
+    .card-stage {
+      position: relative;
+      width: min(88vw, 420px);
+      aspect-ratio: 1 / 1;
+    }
+
+    svg.doodle-layer {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    /* Animation de tracé au crayon */
+    .draw-path {
+      fill: none;
+      stroke: #141414;
+      stroke-width: 3.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-dasharray: 1200;
+      stroke-dashoffset: 1200;
+    }
+    .draw-blue {
+      stroke: #2B59FF;
+      stroke-width: 3.5;
+    }
+
+    .active .anim-1 { animation: draw 1.6s ease-out forwards; }
+    .active .anim-2 { animation: draw 2.2s ease-in-out 2.2s forwards; }
+    .active .anim-3 { animation: draw 1.8s ease-in-out 4.8s forwards; }
+
+    @keyframes draw {
+      to { stroke-dashoffset: 0; }
+    }
+
+    /* Onomatopées */
+    .onomatopoeia {
+      position: absolute;
+      font-family: 'Caveat', cursive;
+      font-weight: 700;
+      font-size: 1.55rem;
+      color: #141414;
+      opacity: 0;
+      transform: scale(0.8) rotate(-4deg);
+    }
+    .active .ono-1 { top: 68%; left: 14%; animation: popText 1.6s ease 1.3s forwards; }
+    .active .ono-2 { top: 56%; left: 32%; color: #2B59FF; animation: popText 1.8s ease 2.4s forwards; }
+    .active .ono-3 { top: 48%; right: 6%; font-size: 1.8rem; animation: popText 1.8s ease 3.6s forwards; }
+    .active .ono-4 { top: 38%; left: 26%; animation: popText 1.5s ease 5.0s forwards; }
+
+    @keyframes popText {
+      0% { opacity: 0; transform: scale(0.7) rotate(-6deg); }
+      25% { opacity: 1; transform: scale(1.08) rotate(2deg); }
+      80% { opacity: 1; transform: scale(1) rotate(0deg); }
+      100% { opacity: 0; transform: scale(0.95); }
+    }
+
+    /* Zone des boutons cliquables (apparaît après le nœud) */
+    .cta-container {
+      position: absolute;
+      top: 28%;
+      left: 24%;
+      right: 8%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: auto;
+      opacity: 0;
+      transform: translateY(12px) scale(0.95);
+    }
+    .active .cta-container {
+      animation: revealUI 0.6s cubic-bezier(0.22, 1, 0.36, 1) 6.3s forwards;
+    }
+
+    @keyframes revealUI {
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .btn-ar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 16px;
+      border-radius: 10px;
+      font-size: 0.92rem;
+      font-weight: 700;
+      text-decoration: none;
+      border: 2px solid #141414;
+      box-shadow: 3px 3px 0px #141414;
+      transition: transform 0.15s ease;
+    }
+    .btn-ar:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0px #141414; }
+    .btn-primary { background: #141414; color: #F2EFE9; }
+    .btn-secondary { background: #F2EFE9; color: #141414; }
+
+    /* Pictos réseaux sociaux */
+    .socials-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .social-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: #F2EFE9;
+      border: 2px solid #141414;
+      box-shadow: 2px 2px 0px #141414;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #141414;
+      text-decoration: none;
+    }
+
+    /* Indicateur de scan avant détection */
+    #scan-hint {
+      position: fixed;
+      bottom: 28px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(20, 20, 20, 0.85);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      z-index: 20;
+      pointer-events: none;
+      transition: opacity 0.3s;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="scan-hint">Vise le recto de la carte CB Studio</div>
+
+  <!-- Calque d'animation et de boutons -->
+  <div id="ar-overlay">
+    <div class="card-stage">
+      <svg class="doodle-layer" viewBox="0 0 400 400">
+        <!-- 1. Arrivée bas-gauche vers le portrait -->
+        <path class="draw-path anim-1"
+          d="M -20,360 C 40,365 70,320 110,330 C 145,338 165,315 195,318" />
+
+        <!-- 2. Gribouillis sur le portrait (bas-droite : lunettes + oreilles) -->
+        <path class="draw-path draw-blue anim-2"
+          d="M 195,318 C 235,310 250,285 275,295 C 295,303 285,330 262,325 C 242,320 252,292 280,295 C 305,298 318,285 335,295 C 352,305 342,330 320,324 C 302,319 310,292 330,290 C 335,250 315,215 302,225 C 290,235 298,265 305,272 C 295,245 278,215 268,225 C 258,235 272,265 280,275" />
+
+        <!-- 3. Emmêlement au centre et ouverture vers les boutons -->
+        <path class="draw-path anim-3"
+          d="M 280,275 C 230,240 160,250 185,205 C 205,170 250,210 210,225 C 170,240 155,180 205,165 C 245,152 230,115 190,115" />
+      </svg>
+
+      <!-- Onomatopées -->
+      <div class="onomatopoeia ono-1">Hmm... ?</div>
+      <div class="onomatopoeia ono-2">Oh, c'est toi ?!</div>
+      <div class="onomatopoeia ono-3">HAHAHA !</div>
+      <div class="onomatopoeia ono-4">Ouh là, ça s'emmêle !</div>
+
+      <!-- Boutons cliquables -->
+      <div class="cta-container">
+        <!-- Lien vCard (.vcf) ou mailto pour enregistrer le contact directement -->
+        <a href="contact-cb-studio.vcf" class="btn-ar btn-primary">
+          Enregistrer mon contact
+        </a>
+        <a href="https://ton-site-cbstudio.fr" target="_blank" class="btn-ar btn-secondary">
+          Découvrir le site web
+        </a>
+
+        <div class="socials-row">
+          <!-- Instagram -->
+          <a href="https://instagram.com/toncompte" target="_blank" class="social-btn" aria-label="Instagram">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="2" width="20" height="20" rx="5"></rect>
+              <circle cx="12" cy="12" r="4"></circle>
+              <circle cx="17.5" cy="6.5" r="1"></circle>
+            </svg>
+          </a>
+          <!-- Malt -->
+          <a href="https://malt.fr/profile/charlineblanchard" target="_blank" class="social-btn" aria-label="Malt">
+            <span style="font-weight:700; font-size:0.85rem;">M</span>
+          </a>
+          <!-- LinkedIn -->
+          <a href="https://linkedin.com/in/tonprofil" target="_blank" class="social-btn" aria-label="LinkedIn">
+            <span style="font-weight:700; font-size:0.85rem;">in</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scène AR -->
+  <a-scene
+    mindar-image="imageTargetSrc: ./targets.mind; autoStart: true; uiScanning: no;"
+    color-space="sRGB"
+    renderer="colorManagement: true, physicallyCorrectLights"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false">
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <!-- Cible = le recto de ta carte -->
+    <a-entity id="card-target" mindar-image-target="targetIndex: 0"></a-entity>
+  </a-scene>
+
+  <script>
+    const cardTarget = document.querySelector('#card-target');
+    const overlay = document.querySelector('#ar-overlay');
+    const scanHint = document.querySelector('#scan-hint');
+
+    // Déclenche l'animation dès que la caméra reconnaît la carte
+    cardTarget.addEventListener('targetFound', () => {
+      overlay.classList.add('active');
+      scanHint.style.opacity = '0';
+    });
+
+    // Réinitialise si l'utilisateur éloigne la carte (optionnel : retire ces 3 lignes pour garder les boutons affichés)
+    cardTarget.addEventListener('targetLost', () => {
+      overlay.classList.remove('active');
+      scanHint.style.opacity = '1';
+    });
+  </script>
+</body>
+</html>
